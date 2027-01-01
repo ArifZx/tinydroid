@@ -301,6 +301,7 @@ Where the graphics card may draw (a game, or `--gl gpu`) and the computer has a 
 - The structures of Vulkan lie in memory the same way on ARM64 and x86-64, and the app's addresses are ours, so nearly all calls go to the driver as they are, and so do the shaders, which are SPIR-V everywhere. Only extensions that need nothing of this computer are offered (`DEVICE_EXT`).
 - Allocators of the app are ARM64 code: the driver gets none.
 - The surface of an `ANativeWindow` and its swapchain are ours: images on the card, of which a presented one is copied into memory and goes into the window as the pictures of `ANativeWindow_lock` do. RGBA only, with and without sRGB.
+- Where the card does not know ASTC, the app hears that it does (`a64/vktex.rs`): its images are plain RGBA, and what it copies into them is decoded when the commands are submitted. Copies out of such an image or between two of them do not work.
 - `host/src/win/gl.rs` loads vulkan-1.dll, `host/src/unix/gl.rs` libvulkan.so.1. Calls run on the first hand; one that waits for the card keeps the others waiting too.
 - `tests/vulkan/` draws a triangle with it.
 

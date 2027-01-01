@@ -12,8 +12,11 @@ use super::hle::*;
 use super::proc::*;
 use crate::gfx::paint::{Bmp, Fmt};
 use crate::vm::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
+
+#[path = "vktex.rs"]
+mod tex;
 
 // ---- results ----
 const SUCCESS: i32 = 0;
@@ -35,7 +38,7 @@ const VERSION_PATCH: u32 = 0xfff;
 /// What happens with a call: to the driver as it is (`A`: without the allocator at that place; `F`: so many floats after the first
 /// argument), or something of our own
 #[derive(Clone, Copy)]
-enum K { P, A(u8), F(u8), S(HleFn) }
+enum K { P, A(u8), F(u8), S(HleFn), /* ours around that of the driver */ W(HleFn) }
 
 
 /// Vulkan 1.0 and 1.1, the surface and swapchain of Android, and what the extensions in `DEVICE_EXT` and `INSTANCE_EXT` bring.
@@ -46,10 +49,10 @@ const FNS: &[(&str, K)] = &[
     ("vkEnumerateInstanceVersion", K::S(instance_version)), ("vkEnumerateInstanceExtensionProperties", K::S(instance_extensions)), ("vkEnumerateInstanceLayerProperties", K::S(no_layers0)),
     ("vkGetInstanceProcAddr", K::S(instance_proc)), ("vkGetDeviceProcAddr", K::S(device_proc)),
     ("vkEnumeratePhysicalDevices", K::P), ("vkEnumeratePhysicalDeviceGroups", K::P), ("vkEnumeratePhysicalDeviceGroupsKHR", K::P),
-    ("vkGetPhysicalDeviceFeatures", K::P), ("vkGetPhysicalDeviceFeatures2", K::P), ("vkGetPhysicalDeviceFeatures2KHR", K::P),
+    ("vkGetPhysicalDeviceFeatures", K::W(tex::features)), ("vkGetPhysicalDeviceFeatures2", K::W(tex::features2)), ("vkGetPhysicalDeviceFeatures2KHR", K::W(tex::features2)),
     ("vkGetPhysicalDeviceProperties", K::S(properties)), ("vkGetPhysicalDeviceProperties2", K::S(properties2)), ("vkGetPhysicalDeviceProperties2KHR", K::S(properties2)),
-    ("vkGetPhysicalDeviceFormatProperties", K::P), ("vkGetPhysicalDeviceFormatProperties2", K::P), ("vkGetPhysicalDeviceFormatProperties2KHR", K::P),
-    ("vkGetPhysicalDeviceImageFormatProperties", K::P), ("vkGetPhysicalDeviceImageFormatProperties2", K::P), ("vkGetPhysicalDeviceImageFormatProperties2KHR", K::P),
+    ("vkGetPhysicalDeviceFormatProperties", K::W(tex::format_properties)), ("vkGetPhysicalDeviceFormatProperties2", K::W(tex::format_properties)), ("vkGetPhysicalDeviceFormatProperties2KHR", K::W(tex::format_properties)),
+    ("vkGetPhysicalDeviceImageFormatProperties", K::W(tex::format_properties)), ("vkGetPhysicalDeviceImageFormatProperties2", K::W(tex::image_format_properties2)), ("vkGetPhysicalDeviceImageFormatProperties2KHR", K::W(tex::image_format_properties2)),
     ("vkGetPhysicalDeviceQueueFamilyProperties", K::P), ("vkGetPhysicalDeviceQueueFamilyProperties2", K::P), ("vkGetPhysicalDeviceQueueFamilyProperties2KHR", K::P),
     ("vkGetPhysicalDeviceMemoryProperties", K::P), ("vkGetPhysicalDeviceMemoryProperties2", K::P), ("vkGetPhysicalDeviceMemoryProperties2KHR", K::P),
     ("vkGetPhysicalDeviceSparseImageFormatProperties", K::P), ("vkGetPhysicalDeviceSparseImageFormatProperties2", K::P), ("vkGetPhysicalDeviceSparseImageFormatProperties2KHR", K::P),
@@ -69,10 +72,10 @@ const FNS: &[(&str, K)] = &[
     ("vkGetDeviceGroupPresentCapabilitiesKHR", K::S(group_caps)), ("vkGetDeviceGroupSurfacePresentModesKHR", K::S(group_modes)),
     // ---- device ----
     ("vkGetDeviceQueue", K::S(device_queue)), ("vkGetDeviceQueue2", K::S(device_queue2)),
-    ("vkQueueSubmit", K::P), ("vkQueueWaitIdle", K::P), ("vkDeviceWaitIdle", K::P), ("vkQueueBindSparse", K::P),
-    ("vkAllocateMemory", K::A(2)), ("vkFreeMemory", K::A(2)), ("vkMapMemory", K::P), ("vkUnmapMemory", K::P),
+    ("vkQueueSubmit", K::W(tex::submit)), ("vkQueueWaitIdle", K::P), ("vkDeviceWaitIdle", K::P), ("vkQueueBindSparse", K::P),
+    ("vkAllocateMemory", K::A(2)), ("vkFreeMemory", K::W(tex::free)), ("vkMapMemory", K::W(tex::map)), ("vkUnmapMemory", K::W(tex::unmap)),
     ("vkFlushMappedMemoryRanges", K::P), ("vkInvalidateMappedMemoryRanges", K::P), ("vkGetDeviceMemoryCommitment", K::P),
-    ("vkBindBufferMemory", K::P), ("vkBindImageMemory", K::P), ("vkBindBufferMemory2", K::P), ("vkBindImageMemory2", K::P), ("vkBindBufferMemory2KHR", K::P), ("vkBindImageMemory2KHR", K::P),
+    ("vkBindBufferMemory", K::W(tex::bind)), ("vkBindImageMemory", K::P), ("vkBindBufferMemory2", K::W(tex::bind2)), ("vkBindImageMemory2", K::P), ("vkBindBufferMemory2KHR", K::W(tex::bind2)), ("vkBindImageMemory2KHR", K::P),
     ("vkGetBufferMemoryRequirements", K::P), ("vkGetImageMemoryRequirements", K::P), ("vkGetImageSparseMemoryRequirements", K::P),
     ("vkGetBufferMemoryRequirements2", K::P), ("vkGetImageMemoryRequirements2", K::P), ("vkGetImageSparseMemoryRequirements2", K::P),
     ("vkGetBufferMemoryRequirements2KHR", K::P), ("vkGetImageMemoryRequirements2KHR", K::P), ("vkGetImageSparseMemoryRequirements2KHR", K::P),
@@ -82,9 +85,9 @@ const FNS: &[(&str, K)] = &[
     ("vkGetSemaphoreCounterValueKHR", K::P), ("vkWaitSemaphoresKHR", K::P), ("vkSignalSemaphoreKHR", K::P),
     ("vkCreateEvent", K::A(2)), ("vkDestroyEvent", K::A(2)), ("vkGetEventStatus", K::P), ("vkSetEvent", K::P), ("vkResetEvent", K::P),
     ("vkCreateQueryPool", K::A(2)), ("vkDestroyQueryPool", K::A(2)), ("vkGetQueryPoolResults", K::P), ("vkResetQueryPoolEXT", K::P),
-    ("vkCreateBuffer", K::A(2)), ("vkDestroyBuffer", K::A(2)), ("vkCreateBufferView", K::A(2)), ("vkDestroyBufferView", K::A(2)),
+    ("vkCreateBuffer", K::A(2)), ("vkDestroyBuffer", K::W(tex::destroy_buffer)), ("vkCreateBufferView", K::A(2)), ("vkDestroyBufferView", K::A(2)),
     ("vkGetBufferDeviceAddressKHR", K::P), ("vkGetBufferOpaqueCaptureAddressKHR", K::P), ("vkGetDeviceMemoryOpaqueCaptureAddressKHR", K::P),
-    ("vkCreateImage", K::A(2)), ("vkDestroyImage", K::A(2)), ("vkGetImageSubresourceLayout", K::P), ("vkCreateImageView", K::A(2)), ("vkDestroyImageView", K::A(2)),
+    ("vkCreateImage", K::W(tex::create_image)), ("vkDestroyImage", K::W(tex::destroy_image)), ("vkGetImageSubresourceLayout", K::P), ("vkCreateImageView", K::W(tex::create_view)), ("vkDestroyImageView", K::A(2)),
     ("vkCreateShaderModule", K::A(2)), ("vkDestroyShaderModule", K::A(2)),
     ("vkCreatePipelineCache", K::A(2)), ("vkDestroyPipelineCache", K::A(2)), ("vkGetPipelineCacheData", K::P), ("vkMergePipelineCaches", K::P),
     ("vkCreateGraphicsPipelines", K::A(4)), ("vkCreateComputePipelines", K::A(4)), ("vkDestroyPipeline", K::A(2)),
@@ -97,9 +100,9 @@ const FNS: &[(&str, K)] = &[
     ("vkCreateDescriptorUpdateTemplateKHR", K::A(2)), ("vkDestroyDescriptorUpdateTemplateKHR", K::A(2)), ("vkUpdateDescriptorSetWithTemplateKHR", K::P),
     ("vkCreateFramebuffer", K::A(2)), ("vkDestroyFramebuffer", K::A(2)),
     ("vkCreateRenderPass", K::A(2)), ("vkCreateRenderPass2KHR", K::A(2)), ("vkDestroyRenderPass", K::A(2)), ("vkGetRenderAreaGranularity", K::P),
-    ("vkCreateCommandPool", K::A(2)), ("vkDestroyCommandPool", K::A(2)), ("vkResetCommandPool", K::P), ("vkTrimCommandPool", K::P), ("vkTrimCommandPoolKHR", K::P),
-    ("vkAllocateCommandBuffers", K::P), ("vkFreeCommandBuffers", K::P),
-    ("vkBeginCommandBuffer", K::P), ("vkEndCommandBuffer", K::P), ("vkResetCommandBuffer", K::P),
+    ("vkCreateCommandPool", K::A(2)), ("vkDestroyCommandPool", K::W(tex::destroy_pool)), ("vkResetCommandPool", K::W(tex::reset_pool)), ("vkTrimCommandPool", K::P), ("vkTrimCommandPoolKHR", K::P),
+    ("vkAllocateCommandBuffers", K::W(tex::allocate_cmds)), ("vkFreeCommandBuffers", K::W(tex::free_cmds)),
+    ("vkBeginCommandBuffer", K::W(tex::begin_cmd)), ("vkEndCommandBuffer", K::P), ("vkResetCommandBuffer", K::W(tex::begin_cmd)),
     // ---- commands ----
     ("vkCmdBindPipeline", K::P), ("vkCmdSetViewport", K::P), ("vkCmdSetScissor", K::P), ("vkCmdSetLineWidth", K::F(1)), ("vkCmdSetDepthBias", K::F(3)),
     ("vkCmdSetBlendConstants", K::P), ("vkCmdSetDepthBounds", K::F(2)), ("vkCmdSetStencilCompareMask", K::P), ("vkCmdSetStencilWriteMask", K::P), ("vkCmdSetStencilReference", K::P),
@@ -107,11 +110,11 @@ const FNS: &[(&str, K)] = &[
     ("vkCmdDraw", K::P), ("vkCmdDrawIndexed", K::P), ("vkCmdDrawIndirect", K::P), ("vkCmdDrawIndexedIndirect", K::P),
     ("vkCmdDrawIndirectCountKHR", K::P), ("vkCmdDrawIndexedIndirectCountKHR", K::P),
     ("vkCmdDispatch", K::P), ("vkCmdDispatchIndirect", K::P), ("vkCmdDispatchBase", K::P), ("vkCmdDispatchBaseKHR", K::P), ("vkCmdSetDeviceMask", K::P), ("vkCmdSetDeviceMaskKHR", K::P),
-    ("vkCmdCopyBuffer", K::P), ("vkCmdCopyImage", K::P), ("vkCmdBlitImage", K::P), ("vkCmdCopyBufferToImage", K::P), ("vkCmdCopyImageToBuffer", K::P),
+    ("vkCmdCopyBuffer", K::P), ("vkCmdCopyImage", K::P), ("vkCmdBlitImage", K::P), ("vkCmdCopyBufferToImage", K::W(tex::copy_to_image)), ("vkCmdCopyImageToBuffer", K::P),
     ("vkCmdUpdateBuffer", K::P), ("vkCmdFillBuffer", K::P), ("vkCmdClearColorImage", K::P), ("vkCmdClearDepthStencilImage", K::P), ("vkCmdClearAttachments", K::P), ("vkCmdResolveImage", K::P),
     ("vkCmdSetEvent", K::P), ("vkCmdResetEvent", K::P), ("vkCmdWaitEvents", K::P), ("vkCmdPipelineBarrier", K::P),
     ("vkCmdBeginQuery", K::P), ("vkCmdEndQuery", K::P), ("vkCmdResetQueryPool", K::P), ("vkCmdWriteTimestamp", K::P), ("vkCmdCopyQueryPoolResults", K::P),
-    ("vkCmdPushConstants", K::P), ("vkCmdBeginRenderPass", K::P), ("vkCmdNextSubpass", K::P), ("vkCmdEndRenderPass", K::P), ("vkCmdExecuteCommands", K::P),
+    ("vkCmdPushConstants", K::P), ("vkCmdBeginRenderPass", K::P), ("vkCmdNextSubpass", K::P), ("vkCmdEndRenderPass", K::P), ("vkCmdExecuteCommands", K::W(tex::execute)),
     ("vkCmdBeginRenderPass2KHR", K::P), ("vkCmdNextSubpass2KHR", K::P), ("vkCmdEndRenderPass2KHR", K::P),
     ("vkCmdPushDescriptorSetKHR", K::P), ("vkCmdPushDescriptorSetWithTemplateKHR", K::P),
     ("vkCmdSetCullModeEXT", K::P), ("vkCmdSetFrontFaceEXT", K::P), ("vkCmdSetPrimitiveTopologyEXT", K::P), ("vkCmdSetViewportWithCountEXT", K::P), ("vkCmdSetScissorWithCountEXT", K::P),
@@ -174,7 +177,7 @@ static mut TRIED: bool = false;
 #[allow(static_mut_refs)]
 fn st() -> Option<&'static mut Vk> { unsafe { VK.as_deref_mut() } }
 /// Has somebody asked for Vulkan (`--vulkan`)? Not by itself in games: cards of computers seldom know the compressed textures of phones
-/// (ETC2, ASTC), which OpenGL ES decodes for them, and Vulkan does not
+/// (ETC2, ASTC). Of these only ASTC is decoded here (vktex.rs).
 static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn allow(on: bool) { ON.store(on, std::sync::atomic::Ordering::Relaxed); }
 /// Is there Vulkan? Asked the first time when an app wants it: there has to be a driver behind the loader, with a card.
@@ -277,7 +280,7 @@ fn pass(vm: &mut Vm, c: &mut Ctx) -> NRes {
 }
 
 pub fn functions(r: &mut dyn Table) {
-    for (n, k) in FNS { r.f(n, match k { K::S(f) => *f, _ => pass }); }
+    for (n, k) in FNS { r.f(n, match k { K::S(f) | K::W(f) => *f, _ => pass }); }
 }
 
 // ---- lists ----
@@ -423,17 +426,22 @@ fn create_device(vm: &mut Vm, c: &mut Ctx) -> NRes {
     let mut info = [0u64; 9];
     unsafe { std::ptr::copy_nonoverlapping(ci as usize as *const u8, info.as_mut_ptr() as *mut u8, 72); }
     (info[4], info[5]) = (0, 0);
+    let mut features = [0u32; 55];
+    let hidden = tex::hide(phys, &mut info, &mut features);
     let r = h(v.f(c"vkCreateDevice"), &[phys, info.as_ptr() as u64, 0, out]) as i32;
+    for p in hidden { w32(p, 1); }
     if r != SUCCESS { vm.log(5, "vulkan", &format!("vkCreateDevice: the driver says {r}")); return res(r); }
     // the first family that the app wants queues of
     let family = if r32(ci + 20) > 0 { r32(r64(ci + 24) + 20) } else { 0 };
     let d = r64(out);
     v.devs.insert(d, Dev { inst: v.inst, phys, queue: 0, family });
+    tex::device(d, phys);
     vm.log(4, "vulkan", &format!("a device, with {}", if wanted.is_empty() { "no extensions".into() } else { wanted.join(" ") }));
     res(SUCCESS)
 }
 fn destroy_device(_: &mut Vm, c: &mut Ctx) -> NRes {
     let d = c.cpu.x[0];
+    tex::destroy_device(d);
     // (the allocator of the app is ARM64 code)
     if let Some(v) = st() { let f = v.f(c"vkDestroyDevice"); if f != 0 && d != 0 { h(f, &[d, 0]); } }
     if let Some(v) = st() { v.devs.remove(&d); v.queues.retain(|_, (x, _)| *x != d); }

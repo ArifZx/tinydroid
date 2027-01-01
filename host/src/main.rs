@@ -209,7 +209,7 @@ const HELP: &str = "  --serve PORT     show the screen at http://localhost:PORT
   --safe-writes    caches of apps on the disk instead of in memory, and data goes to the disk when an app asks for it
   --fps N          frames per second: 30, 60, 90, 120 or another number; dynamic: as there is something new, up to 60
   --gl gpu|cpu     who draws OpenGL: the graphics card of this computer or the processor; auto: as it fits
-  --vulkan         Vulkan for apps, on the graphics card; games that need textures of phones (ETC2, ASTC) may lack them there
+  --vulkan         Vulkan for apps, on the graphics card; games that need textures of phones (ETC2) may lack them there
   --game           mode for games for whatever runs: no limit for memory, 60 frames per second; --no-game: never. Without either it is on for games
   --landscape      hold the device lying, for apps that do not mind
   --tv             a television: 1920x1080, a remote control (arrows, Enter, Esc) instead of fingers, and the pages that apps have for it
