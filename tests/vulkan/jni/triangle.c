@@ -19,6 +19,75 @@ static ANativeWindow *volatile window;
 static volatile int over;
 static pthread_t thread;
 
+/// A compute shader writes 256 numbers into a buffer, which the processor reads back
+static int compute(VkDevice dev, VkQueue q, uint32_t fam, const VkPhysicalDeviceMemoryProperties *mp) {
+    VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, 0, 0, 1024, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_SHARING_MODE_EXCLUSIVE };
+    VkBuffer b;
+    must(vkCreateBuffer(dev, &bci, 0, &b));
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(dev, b, &req);
+    uint32_t kind = 0, want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    while (!(req.memoryTypeBits >> kind & 1 && (mp->memoryTypes[kind].propertyFlags & want) == want)) kind++;
+    VkMemoryAllocateInfo mai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, 0, req.size, kind };
+    VkDeviceMemory mem;
+    must(vkAllocateMemory(dev, &mai, 0, &mem));
+    must(vkBindBufferMemory(dev, b, mem, 0));
+    VkDescriptorSetLayoutBinding slot = { 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, 0 };
+    VkDescriptorSetLayoutCreateInfo dlci = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, 0, 0, 1, &slot };
+    VkDescriptorSetLayout dl;
+    must(vkCreateDescriptorSetLayout(dev, &dlci, 0, &dl));
+    VkPipelineLayoutCreateInfo plci = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, 0, 0, 1, &dl };
+    VkPipelineLayout pl;
+    must(vkCreatePipelineLayout(dev, &plci, 0, &pl));
+    VkShaderModuleCreateInfo smci = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, 0, 0, sizeof(comp_spv), comp_spv };
+    VkShaderModule sm;
+    must(vkCreateShaderModule(dev, &smci, 0, &sm));
+    VkComputePipelineCreateInfo cpci = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, 0, 0, { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, 0, 0, VK_SHADER_STAGE_COMPUTE_BIT, sm, "main", 0 }, pl };
+    VkPipeline pipe;
+    must(vkCreateComputePipelines(dev, 0, 1, &cpci, 0, &pipe));
+    VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1 };
+    VkDescriptorPoolCreateInfo dpci = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, 0, 0, 1, 1, &size };
+    VkDescriptorPool dpool;
+    must(vkCreateDescriptorPool(dev, &dpci, 0, &dpool));
+    VkDescriptorSetAllocateInfo dsai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, 0, dpool, 1, &dl };
+    VkDescriptorSet set;
+    must(vkAllocateDescriptorSets(dev, &dsai, &set));
+    VkDescriptorBufferInfo dbi = { b, 0, VK_WHOLE_SIZE };
+    VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, 0, set, 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 0, &dbi };
+    vkUpdateDescriptorSets(dev, 1, &write, 0, 0);
+    VkCommandPoolCreateInfo poolci = { VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, 0, 0, fam };
+    VkCommandPool pool;
+    must(vkCreateCommandPool(dev, &poolci, 0, &pool));
+    VkCommandBufferAllocateInfo cbai = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, 0, pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1 };
+    VkCommandBuffer cmd;
+    must(vkAllocateCommandBuffers(dev, &cbai, &cmd));
+    VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+    vkBeginCommandBuffer(cmd, &bi);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &set, 0, 0);
+    vkCmdDispatch(cmd, 4, 1, 1);
+    VkMemoryBarrier bar = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, 0, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT };
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &bar, 0, 0, 0, 0);
+    vkEndCommandBuffer(cmd);
+    VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO, 0, 0, 0, 0, 1, &cmd, 0, 0 };
+    must(vkQueueSubmit(q, 1, &si, 0));
+    must(vkQueueWaitIdle(q));
+    uint32_t *v, right = 0;
+    must(vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, 0, (void **)&v));
+    for (uint32_t i = 0; i < 256; i++) right += v[i] == i * i + 7;
+    say("compute: %u of 256 right", right);
+    vkUnmapMemory(dev, mem);
+    vkDestroyCommandPool(dev, pool, 0);
+    vkDestroyDescriptorPool(dev, dpool, 0);
+    vkDestroyPipeline(dev, pipe, 0);
+    vkDestroyShaderModule(dev, sm, 0);
+    vkDestroyPipelineLayout(dev, pl, 0);
+    vkDestroyDescriptorSetLayout(dev, dl, 0);
+    vkDestroyBuffer(dev, b, 0);
+    vkFreeMemory(dev, mem, 0);
+    return 0;
+}
+
 static int draw(ANativeWindow *win) {
     uint32_t version = 0;
     vkEnumerateInstanceVersion(&version);
@@ -100,6 +169,7 @@ static int draw(ANativeWindow *win) {
     vkGetBufferMemoryRequirements(dev, vb, &req);
     VkPhysicalDeviceMemoryProperties mp;
     vkGetPhysicalDeviceMemoryProperties(phys, &mp);
+    if (compute(dev, q, fam, &mp)) return -1;
     uint32_t kind = 0, want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     while (kind < mp.memoryTypeCount && !(req.memoryTypeBits >> kind & 1 && (mp.memoryTypes[kind].propertyFlags & want) == want)) kind++;
     if (kind == mp.memoryTypeCount) { say("no memory that the processor can write"); return -1; }

@@ -12,7 +12,7 @@ m() { if [ -n "$X" ]; then cygpath -m "$1"; else echo "$1"; fi; }
 T=$(m $T); D=$(m "$D"); O=$(m "$O"); NDK=$(m "$NDK")
 L=$NDK/toolchains/llvm/prebuilt/$H
 # the shaders as SPIR-V, into the library
-for s in vert frag; do printf 'static const uint32_t %s_spv[] = ' $s; "$NDK/shader-tools/$H/glslc$X" -mfmt=c -o - "$D/jni/triangle.$s"; echo ';'; done > $T/shaders.h
+for s in vert frag comp; do printf 'static const uint32_t %s_spv[] = ' $s; "$NDK/shader-tools/$H/glslc$X" -mfmt=c -o - "$D/jni/triangle.$s"; echo ';'; done > $T/shaders.h
 mkdir -p $T/n/lib/arm64-v8a
 "$L/bin/clang$X" --target=aarch64-linux-android30 --sysroot="$L/sysroot" -O2 -fPIC -shared -I "$T" -Wl,-soname,libtriangle.so -o $T/n/lib/arm64-v8a/libtriangle.so "$D/jni/triangle.c" -landroid -llog -lvulkan
 "$B/aapt2$X" link --debug-mode -o $T/a.apk -I "$P" --manifest "$D/AndroidManifest.xml"
