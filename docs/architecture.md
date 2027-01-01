@@ -18,6 +18,7 @@ This document explains the ideas and says in which files they are. [Building](bu
 | `core/src/fw/` | native side of the framework: `view.rs` screen, `pulse.rs` time of the frames, `input.rs`, `text.rs`, `res.rs`, `audio.rs`, `os.rs` |
 | `core/src/gfx/` | 2D drawing, fonts, picture files |
 | `core/src/gl/` | OpenGL ES: a renderer of our own, and `host.rs` for the graphics card |
+| `core/src/a64/vk.rs` | Vulkan, on the graphics card only |
 | `core/src/h264/`, `h265/`, `sound/` | decoders for video and sound |
 | `core/src/natives/` | native methods of `java.*`: files, ICU, SQLite, sockets, cryptography, heap dumps |
 | `core/src/pack/`, `host/src/cold.rs` | memory compression |
@@ -293,6 +294,16 @@ Games may use the graphics card of the PC: `--gl gpu`, or the settings. Without 
 - In game mode a finished frame goes straight from the card to the window, and what lies above it (status bar, dialogs) becomes one texture (`Above`, `front`, `present` in `gl/host.rs`). On Windows `Eye` compares 25 points of the desktop with the frame. If the window turns out to be empty, the frame is fetched into memory as without this. "Straight to the window" in the settings turns it off.
 - A driver runs inside of this process. If it takes the program down, the next start goes on without it (`host/src/card.rs`).
 
+### Vulkan
+
+Where the graphics card may draw (a game, or `--gl gpu`) and the computer has a loader for Vulkan, native code has Vulkan 1.1 (`a64/vk.rs`). Anywhere else `vkCreateInstance` says that there is no driver, and apps that can do both take OpenGL ES.
+
+- The structures of Vulkan lie in memory the same way on ARM64 and x86-64, and the app's addresses are ours, so nearly all calls go to the driver as they are, and so do the shaders, which are SPIR-V everywhere. Only extensions that need nothing of this computer are offered (`DEVICE_EXT`).
+- Allocators of the app are ARM64 code: the driver gets none.
+- The surface of an `ANativeWindow` and its swapchain are ours: images on the card, of which a presented one is copied into memory and goes into the window as the pictures of `ANativeWindow_lock` do. RGBA only, with and without sRGB.
+- `host/src/win/gl.rs` loads vulkan-1.dll, `host/src/unix/gl.rs` libvulkan.so.1. Calls run on the first hand; one that waits for the card keeps the others waiting too.
+- `tests/vulkan/` draws a triangle with it.
+
 ## Video and sound
 
 H.264 and H.265 (8 bits, progressive) are decoded in `core/src/h264` and `core/src/h265`, with common parts in `video.rs`. They are announced as codecs of the device (`Codec.java`). For AV1 and VP9, apps have to bring a decoder of their own, which runs through the translator. Video with 10 bits is refused when the codec starts, so that the app can choose another decoder.
@@ -332,7 +343,7 @@ When several activities take an intent equally well, `Pm.resolveIntent` answers 
 - `Paper.java` stands in for a printer. An app lays out its pages as on a phone, and they become a PDF file among the downloads.
 - `Splash.java` shows the background of an app's theme if its first picture takes more than 120 ms. Flutter apps have their logo there.
 - `Vpn.java` gives an app its VPN after one question. Nothing of other apps goes through it, because only one app runs at a time.
-- What the device does not have is said in the words that apps know: no camera and no recording of the screen (`Ask.java`), no place for widgets on the home screen (`Widgets.java`), no driver for Vulkan (`a64/pict.rs`).
+- What the device does not have is said in the words that apps know: no camera and no recording of the screen (`Ask.java`), no place for widgets on the home screen (`Widgets.java`), and no Vulkan where the processor draws (`a64/vk.rs`).
 
 ### Contacts, calendar, messages, media
 
