@@ -600,10 +600,49 @@ fn open(vm: &mut Vm, path: &str, loader: u32) -> NRes {
     let realm = if loader == 0 { 0 } else { vm.t().realm };
     if vm.proc().libs.iter().any(|l| l.0 == path && l.2 == realm) { return Ok(0); }
     let dl = match lookup_dl(vm) { Some(d) => d, None => return Ok(vm.str_new("no dlopen") as u64) };
+    if realm == 0 {
+        let first = platform_first(vm);
+        if !first.is_empty() { let (n, p) = (g_alloc(first.len() as u64 + 1, 16), wish(path, 0)); text(n, &first); return before(vm, 0, &[n, p, loader as u64, dl.0, dl.1]); }
+    }
+    go(vm, path, loader, realm, dl)
+}
+fn go(vm: &mut Vm, path: &str, loader: u32, realm: u16, dl: (u64, u64)) -> NRes {
     vm.log(4, "native", &format!("dlopen {path}"));
     let p = wish(path, 0);
     let st = [0x4c4f_4144, loader as u64, p, dl.1, realm as u64];
     if realm == 0 { super::proc::call(vm, dl.0, &[p + EXT, 2], opened, &st) } else if vm.realms.all[realm as usize].space == 0 { space(vm, st, dl.0) } else { within(vm, &st, dl.0) }
+}
+/// On a phone the platform's libraries are loaded long before an app's, and the linker takes those that are there by their name. Some
+/// apps bring one of them themselves, as the NDK makes it to link against: a library of empty functions. Here the platform's go first, too.
+fn platform_first(vm: &mut Vm) -> String {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) { return String::new(); }
+    let dirs = places(vm);
+    let own: Vec<String> = dirs.split(':').flat_map(|d| vm.ext.files.list(d).unwrap_or_default()).collect();
+    // (or in the APK, where they are used without being unpacked)
+    let inside = |vm: &mut Vm, n: &str| dirs.split(':').filter_map(|d| d.split_once("!/")).any(|(z, d)| {
+        let Some(f) = vm.ext.files.map_file(z) else { return false };
+        let there = crate::zip::Zip::parse(f, z).is_some_and(|a| a.entry(&format!("{d}/{n}")).is_some());
+        vm.ext.files.fs.unmap(f.as_ptr() as *mut u8, f.len());
+        there
+    });
+    STUBS.iter().map(|n| format!("{n}.so")).filter(|n| own.contains(n) || inside(vm, n)).map(|n| format!("/system/lib64/{n}")).collect::<Vec<_>>().join(":")
+}
+/// The next of them (st: the list, the app's library, its loader, dlopen, dlerror); then the app's
+fn before(vm: &mut Vm, _: u64, st: &[u64]) -> NRes {
+    let l = unsafe { cstr(st[0]) };
+    let (one, rest) = l.split_once(':').unwrap_or((&l, ""));
+    if one.is_empty() {
+        let path = unsafe { cstr(st[1] + EXT) };
+        g_free(st[0]); g_free(st[1]);
+        return go(vm, &path, st[2] as u32, 0, (st[3], st[4]));
+    }
+    vm.log(4, "native", &format!("dlopen {one}, before the app's own"));
+    let n = g_alloc(one.len() as u64 + 1, 16);
+    text(n, one);
+    let rest = rest.to_string();
+    text(st[0], &rest);
+    super::proc::call(vm, st[3], &[n, 2], |vm, _, st| { g_free(st[5]); before(vm, 0, st) }, &[&st[..5], &[n]].concat())
 }
 /// The library of `st`, for a realm that has its namespace. `by`: an address in one of the system
 fn within(vm: &mut Vm, st: &[u64], by: u64) -> NRes {

@@ -31,6 +31,7 @@ fn reg() -> &'static Reg {
         super::activity::functions(&mut r);
         super::sound::functions(&mut r);
         super::gl::functions(&mut r);
+        super::vk::functions(&mut r);
         super::ff::functions(&mut r);
         super::own::functions(&mut r);
         S(r)
@@ -82,7 +83,7 @@ pub fn exports(d: &[u8]) -> Vec<(String, u64, u8, u64)> {
     }
     v
 }
-const STUBS: &[&str] = &["liblog", "libandroid", "libEGL", "libGLESv1_CM", "libGLESv2", "libGLESv3", "libOpenSLES", "libOpenMAXAL", "libaaudio", "libmediandk", "libjnigraphics", "libvulkan", "libnativewindow", "libcamera2ndk", "libsync", "libbinder_ndk"];
+pub const STUBS: &[&str] = &["liblog", "libandroid", "libEGL", "libGLESv1_CM", "libGLESv2", "libGLESv3", "libOpenSLES", "libOpenMAXAL", "libaaudio", "libmediandk", "libjnigraphics", "libvulkan", "libnativewindow", "libcamera2ndk", "libsync", "libbinder_ndk"];
 /// ICU's library, as far as the C library asks for it: the kind of a letter that is not ASCII, how wide it is, its capital. Without it such letters cannot be printed in a terminal
 const LETTERS: &[(&str, HleFn)] = &[
     ("u_charType_android", |_, c| Ok(uchar::value(c.cpu.x[0] as u32, 0x1005) as u64)),
