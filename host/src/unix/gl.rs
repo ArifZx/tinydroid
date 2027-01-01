@@ -65,3 +65,12 @@ impl Driver for Egl {
         unsafe { (self.win != 0 && (self.f.cur)(self.dpy, self.win, self.win, c as P) != 0).then_some((1280, 720)) }
     }
 }
+
+/// Vulkan of this computer: vkGetInstanceProcAddr of its loader, which finds the drivers by itself
+pub fn vulkan() -> Result<usize, String> {
+    unsafe {
+        let l = dlopen(c"libvulkan.so.1".as_ptr(), 2);
+        if l.is_null() { return Err("no libvulkan.so.1 here".into()); }
+        match dlsym(l, c"vkGetInstanceProcAddr".as_ptr()) as usize { 0 => Err("libvulkan.so.1 has no vkGetInstanceProcAddr".into()), p => Ok(p) }
+    }
+}

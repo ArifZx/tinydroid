@@ -76,7 +76,8 @@ impl Host for H {
     fn beat(&mut self, hz: u32, game: bool) -> Option<(u64, u64, u64)> { if let View::Window = self.view { os::window::beat(self.now(), hz, game) } else { None } }
     #[cfg(windows)]
     fn hold(&mut self, until: u64) { if let View::Window = self.view { os::window::hold(until.saturating_sub(if until == 0 { 0 } else { self.now() })) } }
-    fn gl(&mut self) -> Result<Box<dyn tinydroid_core::gl::host::Driver>, String> { card::begin(tinydroid_core::gl::host::insists())?; let d = os::gl::open(tinydroid_core::gl::host::desktop())?; cold::thaw(); Ok(d) }
+    fn gl(&mut self) -> Result<Box<dyn tinydroid_core::gl::host::Driver>, String> { card::once(tinydroid_core::gl::host::insists())?; let d = os::gl::open(tinydroid_core::gl::host::desktop())?; cold::thaw(); Ok(d) }
+    fn vulkan(&mut self) -> Result<usize, String> { card::once(tinydroid_core::gl::host::insists())?; let p = os::gl::vulkan()?; cold::thaw(); Ok(p) }
     fn listening(&self) -> bool { self.sound.borrow().on }
     fn font(&mut self, script: &str) -> Option<(&'static [u8], usize)> { self.fonts.find(script) }
     fn audio(&mut self, pcm: &[i16]) { self.sound.borrow_mut().pcm.extend_from_slice(pcm) }
@@ -208,6 +209,7 @@ const HELP: &str = "  --serve PORT     show the screen at http://localhost:PORT
   --safe-writes    caches of apps on the disk instead of in memory, and data goes to the disk when an app asks for it
   --fps N          frames per second: 30, 60, 90, 120 or another number; dynamic: as there is something new, up to 60
   --gl gpu|cpu     who draws OpenGL: the graphics card of this computer or the processor; auto: as it fits
+  --vulkan         Vulkan for apps, on the graphics card; games that need textures of phones (ETC2, ASTC) may lack them there
   --game           mode for games for whatever runs: no limit for memory, 60 frames per second; --no-game: never. Without either it is on for games
   --landscape      hold the device lying, for apps that do not mind
   --tv             a television: 1920x1080, a remote control (arrows, Enter, Esc) instead of fingers, and the pages that apps have for it
@@ -295,6 +297,7 @@ fn main() {
             "--proxy" => o.proxy = Some(v),
             "--565" => { o.cfg.rgb565 = true; i -= 1; }
             "--gl" => if !tinydroid_core::gl::host::way(&v) { eprintln!("--gl gpu|cpu|auto"); std::process::exit(2); }
+            "--vulkan" => { tinydroid_core::a64::vk::allow(true); i -= 1; }
             "--stats" if cfg!(feature = "trace") => { o.stats = true; i -= 1; }
             "--trace" if cfg!(feature = "trace") => o.trace = traces(&v),
             "--raw" if cfg!(feature = "trace") => { raw = a[i - 1..].to_vec(); break; }

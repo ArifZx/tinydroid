@@ -160,3 +160,6 @@ impl Eye {
         if self.bad > 2 { self.done = true; tinydroid_core::gl::host::alone(false); hide(); self.say = Some("the window for the graphics card stays empty: its pictures go the long way"); }
     }
 }
+
+/// Vulkan of this computer: vkGetInstanceProcAddr of its loader, which finds the drivers by itself
+pub fn vulkan() -> Result<usize, String> { match far("vulkan-1.dll", c"vkGetInstanceProcAddr") { 0 => Err("no vulkan-1.dll here".into()), p => Ok(p) } }

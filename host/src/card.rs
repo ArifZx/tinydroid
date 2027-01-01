@@ -33,6 +33,11 @@ fn at(f: &Path) { let v = crate::os::fs::long(&f.to_string_lossy()); unsafe { if
 #[cfg(windows)]
 #[allow(static_mut_refs)]
 pub fn pardon() { unsafe { if AT[0] != 0 { crate::os::api::DeleteFileW(AT.as_ptr()); } } }
+/// The same for a process where OpenGL and Vulkan may both come in: the first one counts, the second one learns what it said
+pub fn once(sure: bool) -> Result<(), String> {
+    static SAID: Mutex<Option<Result<(), String>>> = Mutex::new(None);
+    SAID.lock().unwrap().get_or_insert_with(|| begin(sure)).clone()
+}
 /// Has it always gone well with this app?
 #[allow(dead_code)]
 pub fn trusted() -> bool { FILE.lock().unwrap().as_ref().map_or(true, |f| state(f) == (0, false)) }

@@ -73,6 +73,8 @@ pub fn behind() -> (u32, u32) { unsafe { CARD.as_mut().map_or((0, 0), |c| (std::
 pub fn lagged() -> (u32, u32) { unsafe { CARD.as_mut().map_or((0, 0), |c| std::mem::take(&mut c.lag.all)) } }
 /// Has somebody said that it has to be the graphics card?
 pub fn insists() -> bool { wanted() == 2 }
+/// Has somebody said that the processor draws? Then there is no Vulkan either
+pub fn cpu_only() -> bool { [WAY.load(Relaxed), env().0, SET.load(Relaxed)].into_iter().find(|w| *w > 0) == Some(1) }
 
 // ---- the driver ----
 macro_rules! own { ($($n:ident($($a:ident: $t:ty),*) $(-> $r:ty)?;)*) => {

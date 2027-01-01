@@ -263,13 +263,20 @@ public abstract class Pm extends IPackageManager.Stub {
     private static final String[] PHONE = { "android.hardware.telephony", "android.hardware.telephony.gsm" };
     private static boolean phone() { return "READY".equals(android.os.SystemProperties.get("gsm.sim.state")); }
     private static ArrayList<String> features() { ArrayList<String> l = new ArrayList<>(Arrays.asList(FEATURES)); if (Boot.tv()) { l.removeAll(NO_TV); Collections.addAll(l, TV); } return l; }
-    public boolean hasSystemFeature(String f, int v) { return features().contains(f) || (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
+    /** Vulkan where the graphics card draws (a64/vk.rs): its version, 0 if there is none. Level 0, and compute without more */
+    private static native int vulkan();
+    private static int vk = -1;
+    private static int vk() { if (vk < 0) vk = vulkan(); return vk; }
+    private static final String[] VULKAN = { PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL, PackageManager.FEATURE_VULKAN_HARDWARE_COMPUTE };
+    private static boolean vulkan(String f, int v) { return VULKAN[0].equals(f) ? vk() != 0 && v <= vk() : (VULKAN[1].equals(f) || VULKAN[2].equals(f)) && v <= 0 && vk() != 0; }
+    public boolean hasSystemFeature(String f, int v) { return features().contains(f) || (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able() || vulkan(f, v); }
     public ParceledListSlice getSystemAvailableFeatures() {
         ArrayList<FeatureInfo> l = new ArrayList<>();
         ArrayList<String> n = features();
         if (phone()) Collections.addAll(n, PHONE);
         if (WebEngine.able()) n.add(PackageManager.FEATURE_WEBVIEW);
         for (String s : n) { FeatureInfo f = new FeatureInfo(); f.name = s; l.add(f); }
+        if (vk() != 0) for (String s : VULKAN) { FeatureInfo f = new FeatureInfo(); f.name = s; f.version = s == VULKAN[0] ? vk() : 0; l.add(f); }
         FeatureInfo gl = new FeatureInfo(); gl.reqGlEsVersion = 0x30000; l.add(gl);
         return new ParceledListSlice<>(l);
     }
